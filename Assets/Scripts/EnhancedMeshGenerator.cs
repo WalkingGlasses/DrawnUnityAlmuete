@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 // Only job: read Inspector settings, build the pieces (mesh, world, player, renderer),
@@ -25,6 +26,9 @@ public class EnhancedMeshGenerator : MonoBehaviour
     public float maxX = 50f;
     public float minY = -50f;
     public float maxY = 50f;
+    
+    [Header("UI References")]
+    public PlayerHealthUI healthUI;
 
     [Header("Ground")]
     public float groundY = -20f;
@@ -34,6 +38,11 @@ public class EnhancedMeshGenerator : MonoBehaviour
     private BoxWorld world;
     private PlayerController player;
     private InstancedBoxRenderer boxRenderer;
+    private PowerupSystem powerups;
+    private EnemySystem enemySystem;
+    private ObstacleSystem obstacleSystem;
+    private EndGoalSystem endGoalSystem;
+    private CameraCullingSystem cameraCulling;
 
     void Start()
     {
@@ -49,13 +58,102 @@ public class EnhancedMeshGenerator : MonoBehaviour
         world.CreateGround(new Vector3(0, groundY, constantZPosition), groundWidth, groundDepth);
         world.SpawnRandomBoxes(instanceCount - 2, new Vector2(minX, maxX), new Vector2(minY, maxY), constantZPosition);
 
-        player = new PlayerController(world, cameraFollow, playerStart, movementSpeed, gravity);
+        player = new PlayerController(
+            world, 
+            cameraFollow, 
+            playerStart, 
+            movementSpeed, 
+            gravity);
+        
+        enemySystem = new EnemySystem(
+            world,
+            player,
+            groundY,
+            constantZPosition
+        );
+        
+        if (healthUI != null)
+        {
+            healthUI.UpdateHealth(
+                enemySystem.CurrentHP,
+                enemySystem.MaxHP
+            );
+        }
+
+        powerups = new PowerupSystem(
+            world,
+            player,
+            groundY,
+            constantZPosition,
+            enemySystem
+        );
+        
+        obstacleSystem = new ObstacleSystem(
+            world,
+            groundY,
+            constantZPosition
+        );
+        
+        endGoalSystem = new EndGoalSystem(
+            world,
+            groundY,
+            constantZPosition
+        );
+        
+        cameraCulling = new CameraCullingSystem(
+            cameraFollow.GetComponent<Camera>(),
+            60f
+        );
     }
 
     void Update()
     {
+        if (player.IsDead || endGoalSystem.HasWon)
+        {
+            RenderWorld();;
+            return;
+        }
+
         player.Tick(Time.deltaTime);
-        boxRenderer.Render(world.Matrices);
+
+        if (player.IsDead)
+        {
+            RenderWorld();
+            return;
+        }
+
+        endGoalSystem.Tick();
+
+        if (endGoalSystem.HasWon)
+        {
+            RenderWorld();
+            return;
+        }
+
+        powerups.Tick(Time.deltaTime);
+
+        enemySystem.Tick(
+            Time.deltaTime,
+            powerups.IsInvincible
+        );
+        
+        if (healthUI != null)
+        {
+            healthUI.UpdateHealth(
+                enemySystem.CurrentHP,
+                enemySystem.MaxHP
+            );
+        }
+
+        RenderWorld();
+    }
+    
+    private void RenderWorld()
+    {
+        List<Matrix4x4> renderMatrices =
+            cameraCulling.GetCulledMatrices(world.Matrices);
+
+        boxRenderer.Render(renderMatrices);
     }
 
     private void SetupCamera()
